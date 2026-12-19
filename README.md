@@ -232,14 +232,15 @@ section must all agree, and the release workflow also requires a successful
    version in `package.json` and `package-lock.json`.
 2. Push to `develop` and wait for CI to pass on that commit.
 3. Tag that exact commit `vX.Y.Z` and push the tag. The workflow re-runs
-   the typecheck and tests, packs the tarball, and creates a GitHub
-   Release titled `vX.Y.Z` whose notes are the tagged `CHANGELOG.md`
-   section, with `pi-models-fallback-X.Y.Z.tgz` and `SHA256SUMS` attached.
+   the typecheck and tests, packs the tarball, publishes it to npm, and
+   only then creates a GitHub Release titled `vX.Y.Z` whose notes are the
+   tagged `CHANGELOG.md` section, with `pi-models-fallback-X.Y.Z.tgz` and
+   `SHA256SUMS` attached. The jobs run in the order `validate-release` →
+   `build-release` → `publish-npm` → `publish-release`.
 
-After the GitHub Release succeeds, a separate `publish-npm` job publishes
-**the same tarball** to npm (see the setup below — this is armed for
-future releases, and no npm package exists yet). It runs only for a
-validated tag push, on a GitHub-hosted `ubuntu-latest` runner (trusted
+The `publish-npm` job publishes **the same tarball** (see the setup
+below). It runs only for a validated tag push, on a GitHub-hosted
+`ubuntu-latest` runner (trusted
 publishing and provenance require a GitHub-hosted runner, not the Avrea
 runners used above), in the protected `npm` GitHub environment, with
 `id-token: write` granted only to that job and no npm token stored in
@@ -250,12 +251,21 @@ has the expected unscoped name `pi-models-fallback`, the tag's version
 and the `repository` URL the provenance attestation must match, then
 publishes that file with
 `npm publish --ignore-scripts --access public --provenance` (Node.js 24;
-the job also checks npm ≥ 11.5.1, the trusted-publishing floor). If the
-npm job fails because the setup below is incomplete, the GitHub Release
-and its assets stay published and valid: fix the configuration and
-re-run only the failed npm job — never delete the release or move the
-tag to force a rerun (published tags and npm versions are immutable,
-and creating an existing GitHub Release fails).
+the job also checks npm ≥ 11.5.1, the trusted-publishing floor).
+
+If the npm job fails because the trusted-publisher setup below is
+incomplete (for example `E404` on the `PUT` to the registry),
+`publish-release` is skipped and no GitHub Release is created for that
+tag: fix the configuration below and re-run the failed jobs only. If
+the GitHub Release creation itself fails after npm succeeded, the npm
+version is already published and immutable — re-running the failed
+jobs only can resume the GitHub job alone; never re-run all jobs to
+force a repeat publish, and never delete the release or move the tag
+to force a rerun (published tags and npm versions are immutable, and
+creating an existing GitHub Release fails). Re-running an earlier
+failed run does not replay it with this workflow — this ordering
+applies to runs whose commit contains it, so do not rely on re-running
+an older run to adopt the new ordering.
 
 A `workflow_dispatch` run with a full candidate SHA (on a workflow ref
 pointing at that commit) is a dry run: it validates and packages the
@@ -280,15 +290,32 @@ Version 0.1.0 is already on npm, so no initial manual publication is needed.
    | Environment name | `npm` (must match the job) |
    | Allowed actions | allow direct `npm publish` — a stage-only configuration would reject this workflow |
 
+   **Verify an `E404` on `PUT` here first.** An `E404` from `npm publish`
+   means the registry did not authorize this job's OIDC exchange for this
+   package — check every field above against the workflow: organization or
+   user `Anthodev` with that exact case (not `anthodev`), repository
+   `pi-models-fallback`, workflow filename `release.yml` (filename only,
+   not `.github/workflows/release.yml`), environment name `npm` exactly as
+   the `publish-npm` job declares `environment: npm`, and an allowed action
+   that permits a direct `npm publish` (a stage-only configuration would
+   reject this workflow, which publishes directly). No npm token is needed
+   or used — the job relies on OIDC (`id-token: write`) alone, so do not
+   add a token secret as a workaround. A signed `--provenance` attestation
+   does not prove the registry authorized the publish: it binds the
+   tarball to its source workflow and build, while the authorization
+   decision is the registry's `PUT` response against this trusted-publisher
+   configuration.
+
    A newly created trusted-publisher configuration must complete its
    first successful publish **within 2 days** or it expires and must be
    deleted and recreated, so configure it just before tagging the next
    release rather than long ahead of it.
-3. **Tag the next release** (`vX.Y.Z` as above). The GitHub Release is
-   created first; only then does `publish-npm` exchange the job's OIDC
-   token and publish. After that first success, optionally harden the
-   package under Settings → Publishing access ("Require two-factor
-   authentication and disallow tokens", as npm recommends) once the CI publish works.
+3. **Tag the next release** (`vX.Y.Z` as above). `publish-npm` exchanges
+   the job's OIDC token and publishes the same tarball first; only then
+   does `publish-release` create the GitHub Release. After that first
+   success, optionally harden the package under Settings → Publishing
+   access ("Require two-factor authentication and disallow tokens", as npm
+   recommends) once the CI publish works.
 
 ## License
 

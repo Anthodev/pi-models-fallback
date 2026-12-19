@@ -156,92 +156,14 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
-  publish-release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [validate-release, build-release]
-    name: Publish GitHub release
-    runs-on: avrea-ubuntu-26.04-2-vcpu
-    timeout-minutes: 15
-    permissions:
-      contents: write
-    environment: release
-    concurrency:
-      group: release-publish
-      cancel-in-progress: false
-    env:
-      RELEASE_TAG: ${{ github.ref_name }}
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Download release candidate
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: release-candidate-${{ github.ref_name }}
-          path: candidate
-
-      - name: Download release notes
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: release-notes-${{ github.ref_name }}
-          path: notes
-
-      - name: Verify the candidate's checksums
-        run: (cd candidate && sha256sum -c SHA256SUMS)
-
-      - name: Verify remote tag still points at the event commit
-        run: |
-          git fetch --force origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
-          remote_peeled="$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
-          if [ "$remote_peeled" != "$GITHUB_SHA" ]; then
-            echo "Remote tag $RELEASE_TAG now points at $remote_peeled, expected $GITHUB_SHA; refusing to publish" >&2
-            exit 1
-          fi
-
-      - name: Publish verified release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "$RELEASE_TAG" \
-            --notes-file notes/release-notes.md --verify-tag --latest=true \
-            "candidate/pi-models-fallback-${RELEASE_TAG#v}.tgz" candidate/SHA256SUMS
-
-      - name: Verify published notes match tagged section
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          published="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)"
-          if ! diff -u <(printf '%s\n' "$published") notes/release-notes.md; then
-            echo "Published notes do not match the tagged CHANGELOG section" >&2
-            exit 1
-          fi
-
-      - name: Summarize failure blockers
-        if: failure()
-        run: |
-          {
-            echo "## Release publication failed for $RELEASE_TAG"
-            echo "- Commit: $GITHUB_SHA"
-            echo "- Failure occurred in the protected publication job; see the failing step log."
-            echo "- Downloaded candidate contents:"
-            find candidate -maxdepth 1 -type f -printf '  - %f (%s bytes)\n' 2>/dev/null || echo "  - candidate directory missing (artifact download failed)"
-            if [ -f candidate/SHA256SUMS ]; then
-              echo "- Recorded checksums:"
-              cat candidate/SHA256SUMS
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  # Publishes the exact tarball already attached to the GitHub release, via
-  # npm trusted publishing (OIDC): no npm token is stored or used. This job
-  # only runs for a validated tag push whose GitHub release succeeded;
+  # Publishes the exact validated tarball to npm via trusted publishing
+  # (OIDC) before the GitHub Release is created: no npm token is stored or
+  # used. This job only runs for a validated tag push after build-release;
   # workflow_dispatch dry runs never reach it. See "npm trusted publishing
   # setup" in README.md for the one-time maintainer configuration.
   publish-npm:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [validate-release, build-release, publish-release]
+    needs: [validate-release, build-release]
     name: Publish npm package
     # Trusted publishing and provenance generation require a GitHub-hosted
     # runner (not the Avrea runners above) and npm >= 11.5.1 on Node >= 22.14.0;
@@ -331,3 +253,81 @@ jobs:
           mapfile -t tarballs < <(find candidate -maxdepth 1 -type f -name '*.tgz' -print)
           test "${#tarballs[@]}" -eq 1
           npm publish "./${tarballs[0]}" --ignore-scripts --access public --provenance
+
+  publish-release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [validate-release, build-release, publish-npm]
+    name: Publish GitHub release
+    runs-on: avrea-ubuntu-26.04-2-vcpu
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    environment: release
+    concurrency:
+      group: release-publish
+      cancel-in-progress: false
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download release candidate
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-candidate-${{ github.ref_name }}
+          path: candidate
+
+      - name: Download release notes
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-notes-${{ github.ref_name }}
+          path: notes
+
+      - name: Verify the candidate's checksums
+        run: (cd candidate && sha256sum -c SHA256SUMS)
+
+      - name: Verify remote tag still points at the event commit
+        run: |
+          git fetch --force origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
+          remote_peeled="$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
+          if [ "$remote_peeled" != "$GITHUB_SHA" ]; then
+            echo "Remote tag $RELEASE_TAG now points at $remote_peeled, expected $GITHUB_SHA; refusing to publish" >&2
+            exit 1
+          fi
+
+      - name: Publish verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "$RELEASE_TAG" \
+            --notes-file notes/release-notes.md --verify-tag --latest=true \
+            "candidate/pi-models-fallback-${RELEASE_TAG#v}.tgz" candidate/SHA256SUMS
+
+      - name: Verify published notes match tagged section
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          published="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)"
+          if ! diff -u <(printf '%s\n' "$published") notes/release-notes.md; then
+            echo "Published notes do not match the tagged CHANGELOG section" >&2
+            exit 1
+          fi
+
+      - name: Summarize failure blockers
+        if: failure()
+        run: |
+          {
+            echo "## Release publication failed for $RELEASE_TAG"
+            echo "- Commit: $GITHUB_SHA"
+            echo "- Failure occurred in the protected publication job; see the failing step log."
+            echo "- Downloaded candidate contents:"
+            find candidate -maxdepth 1 -type f -printf '  - %f (%s bytes)\n' 2>/dev/null || echo "  - candidate directory missing (artifact download failed)"
+            if [ -f candidate/SHA256SUMS ]; then
+              echo "- Recorded checksums:"
+              cat candidate/SHA256SUMS
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

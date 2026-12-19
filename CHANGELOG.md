@@ -3,6 +3,17 @@
 All notable changes to this package. A release's notes are its section below, taken from the tagged
 commit by `scripts/release-notes.mjs`: write the section, then tag.
 
+## [0.1.1] - 2026-12-19
+
+Patch release with no runtime change since `0.1.0`: the release pipeline now publishes to npm
+through OIDC trusted publishing.
+
+### Build
+
+- ci(release): publish packages to npm through OIDC ([b10a0fc](https://github.com/Anthodev/pi-models-fallback/commit/b10a0fc697e01c259cfceb41924f626879d3ebbd7f5ab11d19e634b3d38dbf23)). After the GitHub Release is published, a separate `publish-npm` job publishes the same verified tarball attached to that release (checked against `SHA256SUMS`, name and version) to npm with `npm publish --ignore-scripts --access public --provenance`, through trusted publishing (OIDC): `id-token: write` only on that job, in the protected `npm` environment, and no npm token stored. It runs only on a validated tag push whose GitHub release succeeded — `workflow_dispatch` dry runs never publish — and `package.json` now declares the `repository` trusted publishing and provenance require; the README documents the one-time trusted-publisher setup.
+
+Full changelog: [v0.1.0...v0.1.1](https://github.com/Anthodev/pi-models-fallback/compare/v0.1.0...v0.1.1)
+
 ## [0.1.0] - 2026-12-19
 
 First version of `pi-models-fallback`: set an ordered fallback list for a model or a whole provider

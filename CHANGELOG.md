@@ -3,6 +3,14 @@
 All notable changes to this package. A release's notes are its section below, taken from the tagged
 commit by `scripts/release-notes.mjs`: write the section, then tag.
 
+## [0.1.3] - 2026-12-19
+
+### Documentation
+
+- Remove the maintainer publication instructions from the README.
+
+Full changelog: [v0.1.2...v0.1.3](https://github.com/Anthodev/pi-models-fallback/compare/v0.1.2...v0.1.3)
+
 ## [0.1.2] - 2026-12-19
 
 Patch release with no runtime change since `0.1.1`: the release pipeline now publishes to npm

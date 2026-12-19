@@ -126,6 +126,10 @@ test("a tag on another commit, an unknown tag or a short SHA is refused", () => 
   assert.throws(() => notesFor({ tag: "v2.0.0", commit: second, cwd: dir }), /did not resolve|failed/);
   assert.equal(notesFor({ tag: "v1.1.0", commit: second, untagged: true, cwd: dir }), "Second.\n");
   assert.throws(() => notesFor({ tag: "v1.1.0", commit: second.slice(0, 12), untagged: true, cwd: dir }), /full commit SHA/);
+  // A 64-hex string is the wrong format for this SHA-1 repo: exact equality / rev-parse still refuse it.
+  const wide = `${second}${second.slice(0, 24)}`;
+  assert.throws(() => notesFor({ tag: "v1.1.0", commit: wide, untagged: true, cwd: dir }), ReleaseNotesError);
+  assert.throws(() => notesFor({ tag: "v1.1.0", commit: wide, cwd: dir }), /points at/);
   assert.throws(() => notesFor({ tag: "v3.0.0", commit: second, untagged: true, cwd: dir }), /does not match tag version|no '## \[3\.0\.0\]'/);
 });
 
@@ -138,4 +142,30 @@ test("the CLI writes the notes and exits 1 on a violation", () => {
   const bad = spawnSync(process.execPath, [cli, "--tag", "v1.1.0", "--commit", first, "--output", out], { cwd: dir, env: ENV, encoding: "utf8" });
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /^release notes: tag 'v1\.1\.0' points at/);
+});
+
+test("SHA-256 repo: full 64-hex works tagged and untagged; 40-hex, other lengths and non-hex are refused", () => {
+  const dir256 = mkdtempSync(join(tmpdir(), "pmf-notes256-"));
+  try {
+    const git256 = (...a) => execFileSync("git", a, { cwd: dir256, env: ENV, encoding: "utf8" }).trim();
+    git256("init", "-q", "--object-format=sha256", "-b", "main");
+    writeFileSync(join(dir256, "package.json"), `${manifest("2.0.0")}\n`);
+    writeFileSync(join(dir256, "package-lock.json"), `${lockfile("2.0.0")}\n`);
+    writeFileSync(join(dir256, "CHANGELOG.md"), "# Changelog\n\n## [2.0.0]\n\nSha256.\n");
+    git256("add", ".");
+    git256("commit", "-qm", "sha256");
+    const sha256 = git256("rev-parse", "HEAD");
+    assert.match(sha256, /^[0-9a-f]{64}$/);
+    git256("tag", "v2.0.0");
+    assert.equal(notesFor({ tag: "v2.0.0", commit: sha256, cwd: dir256 }), "Sha256.\n");
+    assert.equal(notesFor({ tag: "v2.0.0", commit: sha256, untagged: true, cwd: dir256 }), "Sha256.\n");
+    // In a SHA-256 repo a 40-hex prefix is not a full SHA, tagged or untagged.
+    assert.throws(() => notesFor({ tag: "v2.0.0", commit: sha256.slice(0, 40), cwd: dir256 }), /points at/);
+    assert.throws(() => notesFor({ tag: "v2.0.0", commit: sha256.slice(0, 40), untagged: true, cwd: dir256 }), /full commit SHA/);
+    for (const bad of [sha256.slice(0, 41), sha256.slice(0, 63), `${sha256}0`, `${sha256.slice(0, 63)}g`, sha256.toUpperCase()]) {
+      assert.throws(() => notesFor({ tag: "v2.0.0", commit: bad, untagged: true, cwd: dir256 }), /full commit SHA/, bad);
+    }
+  } finally {
+    rmSync(dir256, { recursive: true, force: true });
+  }
 });

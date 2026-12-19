@@ -9,7 +9,7 @@ import { writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 export const TAG_RE = /^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
-const SHA_RE = /^[0-9a-f]{40}$/;
+const SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 export class ReleaseNotesError extends Error {}
 

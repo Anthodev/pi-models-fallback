@@ -12,7 +12,7 @@ export class ReleaseCIError extends Error {}
 
 export function validateInputs(repository, commit) {
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(String(repository))) throw new ReleaseCIError(`repository '${repository}' is not OWNER/REPO`);
-  if (!/^[0-9a-fA-F]{40}$/.test(String(commit))) throw new ReleaseCIError(`commit '${commit}' is not a full 40-hex SHA`);
+  if (!/^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/.test(String(commit))) throw new ReleaseCIError(`commit '${commit}' is not a full 40- or 64-hex SHA`);
   return commit.toLowerCase();
 }
 

@@ -3,6 +3,17 @@
 All notable changes to this package. A release's notes are its section below, taken from the tagged
 commit by `scripts/release-notes.mjs`: write the section, then tag.
 
+## [0.1.2] - 2026-12-19
+
+Patch release with no runtime change since `0.1.1`: the release pipeline now publishes to npm
+through OIDC trusted publishing before creating the GitHub Release.
+
+### Build
+
+- fix(release): publish to npm before creating the GitHub release ([acc1305](https://github.com/Anthodev/pi-models-fallback/commit/acc1305a9f45d053ffcb3af9a8ad99cc9ce4f345b9cfdbe6c4ddeb7445bfda9a)). The release jobs now run in the order `validate-release`, `build-release`, `publish-npm`, `publish-release`: `publish-npm` publishes the exact validated tarball to npm through OIDC trusted publishing (no npm token is stored or used), and `publish-release` — which now needs `publish-npm` — only then creates the GitHub Release with that tarball and `SHA256SUMS`. If the npm job fails, no GitHub Release is created for the tag; if GitHub Release creation fails after npm succeeded, the published npm version is already immutable and re-running the failed jobs resumes the GitHub job alone. The README documents this ordering and recovery procedure.
+
+Full changelog: [v0.1.1...v0.1.2](https://github.com/Anthodev/pi-models-fallback/compare/v0.1.1...v0.1.2)
+
 ## [0.1.1] - 2026-12-19
 
 Patch release with no runtime change since `0.1.0`: the release pipeline now publishes to npm

@@ -72,14 +72,41 @@ async function editTarget(ui: UI, targets: string[], index: number) {
 	}
 }
 
-function consent(ui: UI, rule: Rule) {
-	const [source] = splitModel(rule.source);
-	const others = new Set(rule.targets.map(key => splitModel(key)[0]));
-	others.delete(source);
-	if (!others.size) return true;
-	return ui.confirm(`Save rule for ${rule.source}?`,
-		`On fallback, conversation history and context may be sent to these providers: ${[...others].join(", ")}. Allow sharing?`);
+function cloneRule(rule: Rule): Rule {
+	return { source: rule.source, targets: [...rule.targets], enabled: rule.enabled };
 }
+
+// A draft matches its saved snapshot, or (for a rule not saved yet) the empty
+// enabled rule it started from: neither state has pending changes to settle.
+function isSavedState(rule: Rule, saved: Rule | undefined) {
+	if (!saved) return rule.enabled && rule.targets.length === 0;
+	return rule.enabled === saved.enabled
+		&& rule.targets.length === saved.targets.length
+		&& rule.targets.every((target, index) => target === saved.targets[index]);
+}
+
+// Providers in the draft that a saved copy does not already send context to.
+function newProviders(rule: Rule, saved: Rule | undefined) {
+	const [sourceProvider] = splitModel(rule.source);
+	const known = new Set(saved?.targets.map(key => splitModel(key)[0]));
+	const fresh = new Set<string>();
+	for (const target of rule.targets) {
+		const provider = splitModel(target)[0];
+		if (provider !== sourceProvider && !known.has(provider)) fresh.add(provider);
+	}
+	return [...fresh];
+}
+
+function confirmSharing(ui: UI, title: string, providers: string[]) {
+	return ui.confirm(title,
+		`On fallback, conversation history and context may be sent to these providers: ${providers.join(", ")}. Allow sharing?`);
+}
+
+type RuleEditor = {
+	state: { saved: Rule | undefined };
+	confirmSharing: (title: string, providers: string[]) => Promise<boolean>;
+	save: (message: string) => void;
+};
 
 async function pickSource(ctx: ExtensionCommandContext, config: Config, current: string | undefined) {
 	const sources = new Map<string, string>();
@@ -99,30 +126,79 @@ async function pickSource(ctx: ExtensionCommandContext, config: Config, current:
 	return choice && sources.get(choice);
 }
 
-async function editRule(ctx: ExtensionCommandContext, rule: Rule, saved: boolean, getPreview: () => string) {
+async function editRule(ctx: ExtensionCommandContext, rule: Rule, editor: RuleEditor, getPreview: () => string) {
+	const { ui } = ctx;
+	const { state } = editor;
+
+	async function saveDraft() {
+		const fresh = newProviders(rule, state.saved);
+		if (fresh.length && !await editor.confirmSharing(`Save rule for ${rule.source}?`, fresh)) {
+			ui.notify("Changes not saved.", "warning");
+			return false;
+		}
+		editor.save(`Saved rule for ${rule.source}.`);
+		return true;
+	}
+
+	async function addTarget() {
+		const target = await pickModel(ctx, rule);
+		if (!target) return;
+		// Adding a target must not implicitly save pending draft changes: settle them first.
+		if (!isSavedState(rule, state.saved)) {
+			const choice = await ui.select(`Unsaved changes to ${rule.source}`, [
+				...(rule.targets.length ? ["Save changes"] : []),
+				"Discard changes", "Cancel",
+			]);
+			if (choice === "Save changes") {
+				if (!await saveDraft()) return;
+			} else if (choice === "Discard changes") {
+				rule.targets = state.saved ? [...state.saved.targets] : [];
+				rule.enabled = state.saved?.enabled ?? true;
+			} else {
+				return;
+			}
+		}
+		if (rule.targets.includes(target)) {
+			ui.notify(`${target} is already in the list.`, "info");
+			return;
+		}
+		const [provider] = splitModel(target);
+		const [sourceProvider] = splitModel(rule.source);
+		const alreadySaved = state.saved?.targets.some(key => splitModel(key)[0] === provider);
+		if (provider !== sourceProvider && !alreadySaved
+			&& !await editor.confirmSharing(`Add ${target} to the rule for ${rule.source}?`, [provider])) {
+			ui.notify(`Target not added: ${target}.`, "info");
+			return;
+		}
+		rule.targets.push(target);
+		editor.save(`Added ${target} and saved rule for ${rule.source}. Esc will not undo this addition.`);
+	}
+
 	while (true) {
 		const targets = rule.targets.map((key, index) => `${index + 1}. ${key}`);
 		const hint = targets.length ? " · Select a target to move or remove it" : "";
 		const title = `${rule.source} · ${rule.enabled ? "On" : "Off"}${hint}\n${getPreview()}`;
 		const toggle = rule.enabled ? "Disable rule" : "Enable rule";
-		const action = await ctx.ui.select(title, [
+		const dirty = !isSavedState(rule, state.saved);
+		const action = await ui.select(title, [
 			"Add target",
-			...(targets.length ? ["Save rule"] : []),
+			...(targets.length && dirty ? ["Save rule"] : []),
 			toggle,
 			...targets,
-			...(saved ? ["Delete rule"] : []),
+			...(state.saved ? ["Delete rule"] : []),
 			"Cancel",
 		]);
 		if (!action || action === "Cancel") return;
-		if (action === "Save rule" || action === "Delete rule") return action;
-		if (action === "Add target") {
-			const target = await pickModel(ctx, rule);
-			if (target) rule.targets.push(target);
+		if (action === "Delete rule") return action;
+		if (action === "Save rule") {
+			await saveDraft();
+		} else if (action === "Add target") {
+			await addTarget();
 		} else if (action === toggle) {
 			rule.enabled = !rule.enabled;
 		} else {
 			const index = targets.indexOf(action);
-			if (index >= 0) await editTarget(ctx.ui, rule.targets, index);
+			if (index >= 0) await editTarget(ui, rule.targets, index);
 		}
 	}
 }
@@ -137,19 +213,28 @@ export async function configure(ctx: ExtensionCommandContext, file: string): Pro
 	const source = await pickSource(ctx, config, current);
 	if (!source) return;
 
-	// readConfig gave this menu a private draft. Only an explicit save or deletion writes it.
+	// The editor edits a draft, kept apart from this saved snapshot. Selecting a
+	// target writes at once (after consent for a new provider); reorder, toggle
+	// and removal stay in the draft until Save rule. Esc or Cancel therefore
+	// discards only those pending changes, never an addition already saved.
 	const existing = config.rules.find(item => item.source === source);
 	const rule = existing ?? { source, targets: [], enabled: true };
 	if (!existing) config.rules.push(rule);
+	const state = { saved: existing ? cloneRule(existing) : undefined };
+	const editor: RuleEditor = {
+		state,
+		confirmSharing: (title, providers) => confirmSharing(ui, title, providers),
+		save: (message) => {
+			writeConfig(file, config);
+			state.saved = cloneRule(rule);
+			ui.notify(message, "info");
+		},
+	};
 
-	const action = await editRule(ctx, rule, existing !== undefined, () => preview(config, current));
+	const action = await editRule(ctx, rule, editor, () => preview(config, current));
 	if (!action) return;
-	if (action === "Delete rule") {
-		if (!await ui.confirm(`Delete rule for ${source}?`, "This removes the saved rule.")) return;
-		config.rules = config.rules.filter(item => item !== rule);
-	} else if (!await consent(ui, rule)) {
-		return;
-	}
+	if (!await ui.confirm(`Delete rule for ${source}?`, "This removes the saved rule.")) return;
+	config.rules = config.rules.filter(item => item !== rule);
 	writeConfig(file, config);
-	ui.notify(`${action === "Delete rule" ? "Deleted" : "Saved"} rule for ${source}.`, "info");
+	ui.notify(`Deleted rule for ${source}.`, "info");
 }

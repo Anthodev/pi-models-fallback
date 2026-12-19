@@ -48,8 +48,9 @@ async function run(
 			async confirm(title: string, message: string) {
 				confirmations.push(`${title}\n${message}`);
 				const reply = replies.shift();
-				assert.equal(typeof reply, "boolean");
-				return reply;
+				// undefined simulates Esc at the consent prompt: nothing is added.
+				assert.ok(typeof reply === "boolean" || reply === undefined);
+				return reply === true;
 			},
 			notify(message: string) {
 				notices.push(message);
@@ -64,20 +65,19 @@ async function run(
 const exact = "Current model · alpha/m1";
 const wildcard = "Current provider · alpha/*";
 
-test("saving requests consent for every other provider and writes only on acceptance", async t => {
+test("selecting a cross-provider target saves it at once, after consent for that provider", async t => {
 	const file = configFile(t);
-	const steps = [
-		exact, "Add target", "beta", "beta/org/b2", "Add target", "gamma", "gamma/g1", "Save rule",
-	];
-	const { confirmations } = await run(file, [...steps, false]);
-	assert.equal(confirmations.length, 1);
+	const { confirmations, notices } = await run(file, [
+		exact, "Add target", "beta", "beta/org/b2", true,
+		"Add target", "gamma", "gamma/g1", true, undefined,
+	]);
+	assert.equal(confirmations.length, 2);
 	assert.match(confirmations[0], /history/i);
 	assert.match(confirmations[0], /context/i);
 	assert.match(confirmations[0], /beta/);
-	assert.match(confirmations[0], /gamma/);
-	assert.equal(existsSync(file), false);
-
-	await run(file, [...steps, true]);
+	assert.doesNotMatch(confirmations[0], /gamma/);
+	assert.match(confirmations[1], /gamma/);
+	assert.match(notices.join(" "), /saved/i);
 	assert.deepEqual(readConfig(file).rules, [
 		{ source: "alpha/m1", targets: ["beta/org/b2", "gamma/g1"], enabled: true },
 	]);
@@ -86,18 +86,50 @@ test("saving requests consent for every other provider and writes only on accept
 	assert.ok(dialogs[0].options.includes("On · alpha/m1"));
 });
 
-test("same-provider wildcard needs no consent and Esc discards a new draft", async t => {
+test("declining or escaping cross-provider consent does not add the target", async t => {
 	const file = configFile(t);
-	const steps = [wildcard, "Add target", "alpha", "alpha/m2"];
-	await run(file, [...steps, undefined]);
+	const refused = await run(file, [exact, "Add target", "beta", "beta/b1", false, "Cancel"]);
 	assert.equal(existsSync(file), false);
-	await run(file, [...steps, "Save rule"]);
+	assert.ok(!refused.dialogs.at(-1)!.options.some(option => option.includes("beta/b1")));
+	assert.ok(!refused.dialogs.at(-1)!.options.includes("Save rule"));
+
+	const escaped = await run(file, [exact, "Add target", "beta", "beta/b1", undefined, undefined]);
+	assert.equal(existsSync(file), false);
+	assert.match(escaped.confirmations[0], /beta/);
+});
+
+test("multiple additions save each target without re-asking for saved providers", async t => {
+	const file = configFile(t);
+	const { confirmations, notices } = await run(file, [
+		exact, "Add target", "beta", "beta/b1", true,
+		"Add target", "beta", "beta/org/b2",
+		"Add target", "alpha", "alpha/m2", "Cancel",
+	]);
+	assert.equal(confirmations.length, 1);
+	assert.match(notices.join(" "), /Esc/i);
 	assert.deepEqual(readConfig(file).rules, [
-		{ source: "alpha/*", targets: ["alpha/m2"], enabled: true },
+		{ source: "alpha/m1", targets: ["beta/b1", "beta/org/b2", "alpha/m2"], enabled: true },
 	]);
 });
 
-test("edits preview priority and order; Cancel, Esc and refusal preserve saved rules", async t => {
+test("a same-provider target saves on selection, with no consent and no Save step", async t => {
+	const file = configFile(t);
+	await run(file, [exact, undefined]);
+	assert.equal(existsSync(file), false);
+
+	const { confirmations, notices } = await run(file, [
+		wildcard, "Add target", "alpha", "alpha/m2", undefined,
+	]);
+	assert.equal(confirmations.length, 0);
+	assert.match(notices.join(" "), /saved/i);
+	assert.deepEqual(readConfig(file).rules, [
+		{ source: "alpha/*", targets: ["alpha/m2"], enabled: true },
+	]);
+	const { dialogs } = await run(file, [undefined]);
+	assert.match(dialogs[0].title, /alpha\/m1 → alpha\/m2/);
+});
+
+test("reorder, toggle and removal stay in draft until Save rule; Cancel and Esc discard them", async t => {
 	const file = configFile(t);
 	const broad = { source: "alpha/*", targets: ["alpha/m2"], enabled: true };
 	const specific = { source: "alpha/m1", targets: ["beta/b1", "gamma/g1", "beta/org/b2"], enabled: true };
@@ -112,16 +144,43 @@ test("edits preview priority and order; Cancel, Esc and refusal preserve saved r
 	assert.deepEqual(readConfig(file), config);
 	await run(file, [...edits, undefined]);
 	assert.deepEqual(readConfig(file), config);
-	await run(file, [...edits, "Save rule", false]);
-	assert.deepEqual(readConfig(file), config);
-	await run(file, [...edits, "Save rule", true]);
+
+	const saved = await run(file, [...edits, "Save rule", undefined]);
+	assert.equal(saved.confirmations.length, 0);
 	assert.deepEqual(readConfig(file).rules, [broad, { ...specific, targets: ["gamma/g1", "beta/b1"] }]);
 
-	const disabled = await run(file, [exact, "Disable rule", "Save rule", true]);
+	const disabled = await run(file, [exact, "Disable rule", "Save rule", undefined]);
 	assert.match(disabled.dialogs.at(-1)!.title, /alpha\/m1 → alpha\/m2$/);
 	assert.equal(readConfig(file).rules[1].enabled, false);
-	await run(file, ["Off · alpha/m1", "Enable rule", "1. gamma/g1", "Move down", "Save rule", true]);
+	const toggledBack = await run(file, ["Off · alpha/m1", "Enable rule", "1. gamma/g1", "Move down", "Save rule", undefined]);
+	assert.equal(toggledBack.confirmations.length, 0);
 	assert.deepEqual(readConfig(file).rules, [broad, { ...specific, targets: ["beta/b1", "gamma/g1"] }]);
+});
+
+test("adding a target while changes are pending asks to save or discard them first", async t => {
+	const file = configFile(t);
+	const specific = { source: "alpha/m1", targets: ["beta/b1", "gamma/g1", "beta/org/b2"], enabled: true };
+	const config = { version: 1 as const, rules: [specific] };
+	const edits = [exact, "2. gamma/g1", "Move up", "3. beta/org/b2", "Remove target"];
+	const addIntra = ["Add target", "alpha", "alpha/m2"];
+
+	writeConfig(file, config);
+	const cancelled = await run(file, [...edits, ...addIntra, "Cancel", "Cancel"]);
+	assert.deepEqual(cancelled.dialogs.at(-2)!.options, ["Save changes", "Discard changes", "Cancel"]);
+	assert.deepEqual(readConfig(file), config);
+
+	writeConfig(file, config);
+	const discarded = await run(file, [...edits, ...addIntra, "Discard changes", undefined]);
+	assert.equal(discarded.confirmations.length, 0);
+	assert.deepEqual(readConfig(file).rules, [
+		{ ...specific, targets: ["beta/b1", "gamma/g1", "beta/org/b2", "alpha/m2"] },
+	]);
+
+	writeConfig(file, config);
+	await run(file, [...edits, ...addIntra, "Save changes", undefined]);
+	assert.deepEqual(readConfig(file).rules, [
+		{ ...specific, targets: ["gamma/g1", "beta/b1", "alpha/m2"] },
+	]);
 });
 
 test("removing the last target prevents an empty save; deletion requires confirmation", async t => {
@@ -130,8 +189,14 @@ test("removing the last target prevents an empty save; deletion requires confirm
 	writeConfig(file, { version: 1, rules: [rule] });
 	const { dialogs } = await run(file, [wildcard, "1. alpha/m2", "Remove target", undefined]);
 	assert.ok(!dialogs.at(-1)!.options.includes("Save rule"));
-	await run(file, [wildcard, "Delete rule", false]);
 	assert.deepEqual(readConfig(file).rules, [rule]);
+	const restored = await run(file, [
+		wildcard, "1. alpha/m2", "Remove target", "Add target", "alpha", "alpha/m1", "Discard changes", undefined,
+	]);
+	assert.deepEqual(restored.dialogs.at(-2)!.options, ["Discard changes", "Cancel"]);
+	assert.deepEqual(readConfig(file).rules, [{ ...rule, targets: ["alpha/m2", "alpha/m1"] }]);
+	await run(file, [wildcard, "Delete rule", false]);
+	assert.deepEqual(readConfig(file).rules, [{ ...rule, targets: ["alpha/m2", "alpha/m1"] }]);
 	await run(file, [wildcard, "Delete rule", true]);
 	assert.deepEqual(readConfig(file).rules, []);
 });
@@ -142,11 +207,11 @@ test("other sources support exact nested IDs, provider-wide rules and large regi
 	const available = [...registry, ...many];
 	const { dialogs } = await run(file, [
 		"Another source…", "beta", { input: "SERIES/42" }, "beta/series/42",
-		"Add target", "beta", { input: "org" }, "beta/org/b2", "Save rule",
+		"Add target", "beta", { input: "org" }, "beta/org/b2", undefined,
 	], available, null);
 	assert.ok(dialogs[2].options.includes("beta/series/42"));
 	assert.ok(!dialogs[2].options.includes("beta/series/43"));
-	await run(file, ["Another source…", "beta", "All models · beta/*", "Add target", "beta", "beta/b1", "Save rule"]);
+	await run(file, ["Another source…", "beta", "All models · beta/*", "Add target", "beta", "beta/b1", undefined]);
 	assert.deepEqual(readConfig(file).rules, [
 		{ source: "beta/series/42", targets: ["beta/org/b2"], enabled: true },
 		{ source: "beta/*", targets: ["beta/b1"], enabled: true },
@@ -182,7 +247,9 @@ test("pickers omit self, duplicates and wildcards, and report when no target is 
 	], available);
 	assert.deepEqual(dialogs[3].options, ["alpha/m2"]);
 	assert.match(notices.join(" "), /no .*models available/i);
-	assert.equal(existsSync(file), false);
+	assert.deepEqual(readConfig(file).rules, [
+		{ source: "alpha/m1", targets: ["alpha/m2"], enabled: true },
+	]);
 	const empty = await run(file, ["Another source…"], [], null);
 	assert.match(empty.notices.join(" "), /no .*models available/i);
 });

@@ -2,6 +2,7 @@
   "name": "pi-models-fallback",
   "version": "0.1.0",
   "description": "Configure ordered fallback models per model or provider with /fallback in Pi.",
+  "license": "MIT",
   "type": "module",
   "keywords": [
     "pi-package"

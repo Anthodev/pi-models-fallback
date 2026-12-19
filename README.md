@@ -11,7 +11,8 @@
   <a href="#configuration">Configuration</a> ·
   <a href="#privacy">Privacy</a> ·
   <a href="#development">Development</a> ·
-  <a href="#release">Release</a>
+  <a href="#release">Release</a> ·
+  <a href="#license">License</a>
 </p>
 
 <p align="center">
@@ -239,3 +240,7 @@ pointing at that commit) is a dry run: it validates and packages the
 candidate as an Actions artifact and never publishes, even from a tag.
 Once a release exists, users install it as described in
 [From a release archive](#from-a-release-archive).
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).

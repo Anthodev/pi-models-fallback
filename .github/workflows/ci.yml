@@ -66,7 +66,7 @@ jobs:
             const src = [];
             const walk = (dir) => { for (const e of readdirSync(dir, { withFileTypes: true })) { const p = join(dir, e.name); if (e.isDirectory()) walk(p); else if (e.isFile()) src.push(p); } };
             walk("src");
-            const expected = ["README.md", "package.json", ...src].sort();
+            const expected = ["LICENSE", "README.md", "package.json", ...src].sort();
             const actual = pack.files.map((f) => f.path).sort();
             if (JSON.stringify(actual) !== JSON.stringify(expected)) {
               console.error(`pack contents differ\nactual:   ${actual.join(" ")}\nexpected: ${expected.join(" ")}`);

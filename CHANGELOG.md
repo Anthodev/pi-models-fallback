@@ -16,5 +16,6 @@ with `/fallback`, and Pi switches to the next available target when the current 
 ### Build
 
 - ci(release): add tests and tag-driven GitHub releases ([37586a4](https://github.com/Anthodev/pi-models-fallback/commit/37586a48ee1cda0a039825921fc13eac70f46988)). Test and tag-driven release workflows on Avrea runners — `develop` and pull request CI (Node 24, `npm ci --ignore-scripts`, `npm run check`, package-content control), and a `vX.Y.Z` tag release that validates the version across `package.json`, `package-lock.json` and this file, re-runs the checks, packs the npm tarball and publishes it as a GitHub Release asset (no npm publication). A `workflow_dispatch` dry run validates and packages a candidate without publishing.
+- Add an MIT `LICENSE` (Copyright 2026 Anthodev), declare SPDX `MIT` in `package.json` and the lockfile root, include `LICENSE` in the CI pack check and the release tarball verification, and link it from the README.
 
 Full changelog: [v0.1.0](https://github.com/Anthodev/pi-models-fallback/commits/v0.1.0)

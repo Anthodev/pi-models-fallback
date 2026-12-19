@@ -137,7 +137,7 @@ jobs:
             exit 1
           fi
           listing="$(tar -tzf "$out/$archive")"
-          for required in package/package.json package/README.md package/src/index.ts; do
+          for required in package/package.json package/README.md package/LICENSE package/src/index.ts; do
             if ! grep -qx "$required" <<< "$listing"; then
               echo "The tarball misses $required." >&2
               exit 1

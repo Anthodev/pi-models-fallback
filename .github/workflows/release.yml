@@ -1,0 +1,237 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    # A dry run: validates and packages a candidate into an Actions artifact. Never publishes,
+    # even when dispatched on a tag ref.
+    inputs:
+      candidate_sha:
+        description: 'Full commit SHA; select a workflow ref that points to this commit'
+        type: string
+        required: true
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: '24'
+
+jobs:
+  validate-release:
+    name: Validate release candidate
+    runs-on: avrea-ubuntu-26.04-2-vcpu
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tag: ${{ steps.notes.outputs.tag }}
+    steps:
+      - name: Verify the selected workflow ref matches the requested candidate
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+        run: |
+          if [[ ! "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ || "$CANDIDATE_SHA" != "$GITHUB_SHA" || "$CANDIDATE_SHA" != "$GITHUB_WORKFLOW_SHA" ]]; then
+            echo "Requested full SHA must match both the selected ref ($GITHUB_SHA) and workflow commit ($GITHUB_WORKFLOW_SHA)." >&2
+            exit 1
+          fi
+
+      - name: Check out candidate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Test release scripts
+        run: node --test scripts/release-notes.test.mjs scripts/check-release-ci.test.mjs
+
+      # The script reads package.json, package-lock.json and CHANGELOG.md from the candidate
+      # commit itself and requires all three to agree with the stable vX.Y.Z tag (which is
+      # only derived from package.json here, then re-validated from the git objects).
+      - name: Validate version and extract notes from the candidate commit
+        id: notes
+        run: |
+          version="$(node -e 'process.stdout.write(String(JSON.parse(require("fs").readFileSync("package.json", "utf8")).version ?? ""))')"
+          tag="v$version"
+          extra=()
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            if [ "$GITHUB_REF_NAME" != "$tag" ]; then
+              echo "Release tag $GITHUB_REF_NAME does not match the package.json version '$version'." >&2
+              exit 1
+            fi
+          else
+            extra+=(--untagged)
+          fi
+          node scripts/release-notes.mjs --tag "$tag" --commit "$GITHUB_SHA" \
+            --output "$RUNNER_TEMP/release-notes.md" "${extra[@]}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Require successful develop CI on the tagged commit
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/check-release-ci.mjs \
+            --repository "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA"
+
+      - name: Upload release notes
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-notes-${{ steps.notes.outputs.tag }}
+          path: ${{ runner.temp }}/release-notes.md
+          overwrite: true
+          if-no-files-found: error
+
+  build-release:
+    needs: validate-release
+    name: Test and package
+    runs-on: avrea-ubuntu-26.04-2-vcpu
+    timeout-minutes: 15
+    env:
+      RELEASE_TAG: ${{ needs.validate-release.outputs.tag }}
+    steps:
+      - name: Check out candidate
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      # No dependency in the lockfile needs an install script (the only one is
+      # protobufjs's version-scheme warning), so installs stay script-free.
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+
+      - name: Typecheck and test
+        run: npm run check
+
+      - name: Package a tarball from the candidate commit
+        run: |
+          out="$RUNNER_TEMP/release"
+          archive="pi-models-fallback-${RELEASE_TAG#v}.tgz"
+          mkdir -p "$out"
+          npm pack --ignore-scripts --pack-destination "$out"
+          if [ ! -f "$out/$archive" ]; then
+            echo "npm pack did not produce $archive:" >&2
+            ls -la "$out" >&2
+            exit 1
+          fi
+          listing="$(tar -tzf "$out/$archive")"
+          for required in package/package.json package/README.md package/src/index.ts; do
+            if ! grep -qx "$required" <<< "$listing"; then
+              echo "The tarball misses $required." >&2
+              exit 1
+            fi
+          done
+          if grep -q '^package/node_modules/' <<< "$listing"; then
+            echo "The tarball holds node_modules." >&2
+            exit 1
+          fi
+          (cd "$out" && sha256sum "$archive" > SHA256SUMS && sha256sum -c SHA256SUMS)
+          echo "$listing"
+
+      - name: Upload release candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ github.event_name == 'push' && 'release-candidate' || 'unpublished-candidate' }}-${{ env.RELEASE_TAG }}
+          path: ${{ runner.temp }}/release/
+          overwrite: true
+          if-no-files-found: error
+
+  publish-release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [validate-release, build-release]
+    name: Publish GitHub release
+    runs-on: avrea-ubuntu-26.04-2-vcpu
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    environment: release
+    concurrency:
+      group: release-publish
+      cancel-in-progress: false
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download release candidate
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-candidate-${{ github.ref_name }}
+          path: candidate
+
+      - name: Download release notes
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-notes-${{ github.ref_name }}
+          path: notes
+
+      - name: Verify the candidate's checksums
+        run: (cd candidate && sha256sum -c SHA256SUMS)
+
+      - name: Verify remote tag still points at the event commit
+        run: |
+          git fetch --force origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
+          remote_peeled="$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
+          if [ "$remote_peeled" != "$GITHUB_SHA" ]; then
+            echo "Remote tag $RELEASE_TAG now points at $remote_peeled, expected $GITHUB_SHA; refusing to publish" >&2
+            exit 1
+          fi
+
+      - name: Publish verified release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "$RELEASE_TAG" \
+            --notes-file notes/release-notes.md --verify-tag --latest=true \
+            "candidate/pi-models-fallback-${RELEASE_TAG#v}.tgz" candidate/SHA256SUMS
+
+      - name: Verify published notes match tagged section
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          published="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body)"
+          if ! diff -u <(printf '%s\n' "$published") notes/release-notes.md; then
+            echo "Published notes do not match the tagged CHANGELOG section" >&2
+            exit 1
+          fi
+
+      - name: Summarize failure blockers
+        if: failure()
+        run: |
+          {
+            echo "## Release publication failed for $RELEASE_TAG"
+            echo "- Commit: $GITHUB_SHA"
+            echo "- Failure occurred in the protected publication job; see the failing step log."
+            echo "- Downloaded candidate contents:"
+            find candidate -maxdepth 1 -type f -printf '  - %f (%s bytes)\n' 2>/dev/null || echo "  - candidate directory missing (artifact download failed)"
+            if [ -f candidate/SHA256SUMS ]; then
+              echo "- Recorded checksums:"
+              cat candidate/SHA256SUMS
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

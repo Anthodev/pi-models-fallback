@@ -22,10 +22,9 @@
 </p>
 
 > [!IMPORTANT]
-> Local package under development for Pi 1.10.0 and Node.js 24. No GitHub
-> release or npm package has been published yet, so there is nothing to
-> install from a remote today. Without a matching enabled rule, Pi behaves
-> as usual.
+> For Pi 1.10.0 and Node.js 24. Version 0.1.0 is available on npm
+> and as a GitHub Release archive. Without a matching enabled rule,
+> Pi behaves as usual.
 
 ## About
 
@@ -75,14 +74,17 @@ single invocation **instead of** installing it:
 pi -e /absolute/path/to/pi-models-fallback
 ```
 
-Future releases will be downloadable as archives (see
-[From a release archive](#from-a-release-archive)); until then, the local
-folder above is the only working install. Nothing is published to npm.
+### From npm
+
+```sh
+pi install npm:pi-models-fallback
+```
 
 ### From a release archive
 
-When a release exists, download `pi-models-fallback-X.Y.Z.tgz` and
-`SHA256SUMS` from the [GitHub Releases](https://github.com/Anthodev/pi-models-fallback/releases)
+For a published release (starting with `v0.1.0`), download
+`pi-models-fallback-X.Y.Z.tgz` and `SHA256SUMS` from the
+[GitHub Releases](https://github.com/Anthodev/pi-models-fallback/releases)
 page, replacing `X.Y.Z` with the release version, then verify and unpack
 before installing the extracted `package/` directory:
 
@@ -230,16 +232,63 @@ section must all agree, and the release workflow also requires a successful
    version in `package.json` and `package-lock.json`.
 2. Push to `develop` and wait for CI to pass on that commit.
 3. Tag that exact commit `vX.Y.Z` and push the tag. The workflow re-runs
-   the type check and tests, packs the tarball, and creates a GitHub
+   the typecheck and tests, packs the tarball, and creates a GitHub
    Release titled `vX.Y.Z` whose notes are the tagged `CHANGELOG.md`
    section, with `pi-models-fallback-X.Y.Z.tgz` and `SHA256SUMS` attached.
-   Nothing is published to npm.
+
+After the GitHub Release succeeds, a separate `publish-npm` job publishes
+**the same tarball** to npm (see the setup below — this is armed for
+future releases, and no npm package exists yet). It runs only for a
+validated tag push, on a GitHub-hosted `ubuntu-latest` runner (trusted
+publishing and provenance require a GitHub-hosted runner, not the Avrea
+runners used above), in the protected `npm` GitHub environment, with
+`id-token: write` granted only to that job and no npm token stored in
+the repository. It re-verifies that the downloaded candidate holds
+exactly one tarball named for the tag, that `SHA256SUMS` (checked
+strictly) names only that file, and that the tarball's `package.json`
+has the expected unscoped name `pi-models-fallback`, the tag's version
+and the `repository` URL the provenance attestation must match, then
+publishes that file with
+`npm publish --ignore-scripts --access public --provenance` (Node.js 24;
+the job also checks npm ≥ 11.5.1, the trusted-publishing floor). If the
+npm job fails because the setup below is incomplete, the GitHub Release
+and its assets stay published and valid: fix the configuration and
+re-run only the failed npm job — never delete the release or move the
+tag to force a rerun (published tags and npm versions are immutable,
+and creating an existing GitHub Release fails).
 
 A `workflow_dispatch` run with a full candidate SHA (on a workflow ref
 pointing at that commit) is a dry run: it validates and packages the
-candidate as an Actions artifact and never publishes, even from a tag.
-Once a release exists, users install it as described in
-[From a release archive](#from-a-release-archive).
+candidate as an Actions artifact and never publishes to GitHub or npm,
+even from a tag.
+
+### npm trusted publishing setup (maintainer, one-time, not in the repo)
+
+Version 0.1.0 is already on npm, so no initial manual publication is needed.
+
+1. **Create the protected GitHub environment `npm`** (Settings →
+   Environments → `npm`): require reviewers where supported and restrict
+   deployments to `v*` tags. The workflow does not configure these protections.
+2. **Configure or verify the trusted publisher** (npmjs.com → Packages →
+   `pi-models-fallback` → Settings → Trusted publishing) for GitHub Actions:
+
+   | Field | Value |
+   | --- | --- |
+   | Organization or user | `Anthodev` |
+   | Repository | `pi-models-fallback` |
+   | Workflow filename | `release.yml` (filename only) |
+   | Environment name | `npm` (must match the job) |
+   | Allowed actions | allow direct `npm publish` — a stage-only configuration would reject this workflow |
+
+   A newly created trusted-publisher configuration must complete its
+   first successful publish **within 2 days** or it expires and must be
+   deleted and recreated, so configure it just before tagging the next
+   release rather than long ahead of it.
+3. **Tag the next release** (`vX.Y.Z` as above). The GitHub Release is
+   created first; only then does `publish-npm` exchange the job's OIDC
+   token and publish. After that first success, optionally harden the
+   package under Settings → Publishing access ("Require two-factor
+   authentication and disallow tokens", as npm recommends) once the CI publish works.
 
 ## License
 

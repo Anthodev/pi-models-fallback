@@ -3,6 +3,10 @@
   "version": "0.1.0",
   "description": "Configure ordered fallback models per model or provider with /fallback in Pi.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Anthodev/pi-models-fallback.git"
+  },
   "type": "module",
   "keywords": [
     "pi-package"

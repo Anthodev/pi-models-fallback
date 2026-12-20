@@ -33,7 +33,10 @@ async function run(
 	const notices: string[] = [];
 	const ctx = {
 		model: current ? model(current) : undefined,
-		modelRegistry: { getAvailable: () => available.map(model) },
+		modelRegistry: {
+			getAvailable: () => available.map(model),
+			getAll: () => available.map(model),
+		},
 		ui: {
 			async select(title: string, options: string[]) {
 				dialogs.push({ title, options });

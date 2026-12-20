@@ -216,7 +216,7 @@ export async function configure(ctx: ExtensionCommandContext, file: string): Pro
 	const { ui, model } = ctx;
 	const config = readConfig(file);
 	const current = model && modelKey(model);
-	const families = providerFamilies(ctx.modelRegistry.getAvailable());
+	const families = providerFamilies(ctx.modelRegistry.getAll());
 	if (model && isVirtualModel(model)) {
 		ui.notify("The current model is virtual. Fallbacks only support physical models.", "warning");
 	}

@@ -85,7 +85,7 @@ export function registerRuntime(pi: ExtensionAPI, load: () => Config): void {
 		if (!original || isVirtualModel(original)) return null;
 		try {
 			const expected = key(original);
-			const families = providerFamilies(ctx.modelRegistry.getAvailable());
+			const families = providerFamilies(ctx.modelRegistry.getAll());
 			const targets = resolveChain(load(), expected, families);
 			return { original, targets, expected, next: 0, partial: false, deliveredUser };
 		} catch {

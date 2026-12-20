@@ -89,11 +89,13 @@ interface Options {
 	retry?: boolean;
 	abortBackoff?: boolean;
 	secondPrompt?: boolean;
+	accounts?: boolean;
 }
 
 export async function run(extension: ExtensionFactory, replies: Reply[], options: Options) {
 	writeFileSync(join(agentDir, "models-fallback.json"), JSON.stringify({ version: 1, rules: options.rules }));
 	const calls: string[] = [];
+	const providers: string[] = [];
 	const contexts: Message[][] = [];
 	const retries: boolean[] = [];
 	const errors: unknown[] = [];
@@ -106,18 +108,23 @@ export async function run(extension: ExtensionFactory, replies: Reply[], options
 		credentials: new InMemoryCredentialStore(), modelsPath: null, modelsStorePath: join(root, "models"),
 		allowModelNetwork: false, refreshOnCreate: false,
 	});
-	modelRuntime.registerProvider("local", {
-		api: "local-stream", baseUrl: "https://local.invalid", apiKey: "fake-local-only",
-		models: ["A", "B", "C"].map(id => ({
-			id, name: id, input: ["text"], reasoning: false, cost, contextWindow: 128000, maxTokens: 4096,
-		})),
-		streamSimple(model, context, opts) {
-			const reply = replies[calls.length];
-			calls.push(model.id);
-			contexts.push(structuredClone(context.messages));
-			return respond(model, reply, abort, opts?.signal);
-		},
-	});
+	function localProvider() {
+		return {
+			api: "local-stream" as const, baseUrl: "https://local.invalid", apiKey: "fake-local-only",
+			models: ["A", "B", "C"].map(id => ({
+				id, name: id, input: ["text" as const], reasoning: false, cost, contextWindow: 128000, maxTokens: 4096,
+			})),
+			streamSimple(model: Model<Api>, context: { messages: Message[] }, opts?: { signal?: AbortSignal }) {
+				const reply = replies[calls.length];
+				calls.push(model.id);
+				providers.push(model.provider);
+				contexts.push(structuredClone(context.messages));
+				return respond(model, reply, abort, opts?.signal);
+			},
+		};
+	}
+	modelRuntime.registerProvider("local", localProvider());
+	if (options.accounts) modelRuntime.registerProvider("local-work", localProvider());
 	const model = modelRuntime.getModel("local", "A");
 	assert(model);
 	const settingsManager = SettingsManager.inMemory({
@@ -167,7 +174,7 @@ export async function run(extension: ExtensionFactory, replies: Reply[], options
 		if (options.secondPrompt) await session.prompt("another request");
 		assert.deepEqual(errors, []);
 		assert.equal(calls.length, replies.length, `Unexpected provider calls: ${calls}`);
-		return { calls, contexts, retries, partial, executions, raw, visible, last };
+		return { calls, providers, contexts, retries, partial, executions, raw, visible, last };
 	} finally {
 		session.dispose();
 	}

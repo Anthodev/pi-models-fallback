@@ -160,6 +160,30 @@ provider and model ID, so `anthropic/claude-sonnet-4.6` is the full model ID
 under `openrouter`. On resolution the starting model and duplicates are
 dropped from the list.
 
+## Multiple accounts of one provider
+
+Pi stores one credential per provider ID. Extensions that add another account
+register a second provider ID (`openai-codex-work` beside `openai-codex`) that
+reuses the first provider's API, base URL and model catalog. `/fallback` treats
+those provider IDs as accounts of one provider:
+
+- A `provider/*` rule applies to models on every account of that provider, so
+one rule covers all of them. An exact rule for the current account wins, then
+a wildcard for that exact provider ID, then a wildcard for another account of
+the same provider.
+- A target on another account of the same provider does not ask for
+  cross-provider consent: the conversation stays with the same provider.
+  Consent is still asked once for each genuinely different provider, and
+  other accounts of a provider already in the rule count as known.
+- Targets remain explicit model IDs. To fall back from
+  `openai-codex/gpt-5.5` to the work account, add
+  `openai-codex-work/gpt-5.5` as a target.
+
+Accounts are recognised from the model registry: provider IDs whose models
+share an API and base URL belong to one provider. Providers without a registry
+base URL keep the previous behaviour, where each provider ID stands alone.
+No account list or credential is stored in `models-fallback.json`.
+
 ## When Pi switches models
 
 - **Pi retries first.** Fallback runs only once native retries are

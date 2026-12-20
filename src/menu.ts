@@ -2,13 +2,14 @@ import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { readConfig, writeConfig } from "./config.ts";
 import { isVirtualModel } from "./policy.ts";
+import { familyOf, providerFamilies, type Families } from "./providers.ts";
 import { resolveChain, splitModel, type Config, type Rule } from "./rules.ts";
 
 type UI = ExtensionCommandContext["ui"];
 
-function preview(config: Config, current: string | undefined) {
+function preview(config: Config, current: string | undefined, families?: Families) {
 	if (!current) return "No current physical model";
-	const targets = resolveChain(config, current);
+	const targets = resolveChain(config, current, families);
 	return `Current: ${current} → ${targets.join(" → ") || "no fallback"}`;
 }
 
@@ -85,14 +86,17 @@ function isSavedState(rule: Rule, saved: Rule | undefined) {
 		&& rule.targets.every((target, index) => target === saved.targets[index]);
 }
 
-// Providers in the draft that a saved copy does not already send context to.
-function newProviders(rule: Rule, saved: Rule | undefined) {
+// Provider families in the draft that a saved copy does not already send
+// context to. Accounts of one provider share a family.
+function newProviders(rule: Rule, saved: Rule | undefined, families?: Families) {
 	const [sourceProvider] = splitModel(rule.source);
-	const known = new Set(saved?.targets.map(key => splitModel(key)[0]));
+	const sourceFamily = familyOf(families, sourceProvider);
+	const known = new Set(saved?.targets.map(key => familyOf(families, splitModel(key)[0])));
 	const fresh = new Set<string>();
 	for (const target of rule.targets) {
 		const provider = splitModel(target)[0];
-		if (provider !== sourceProvider && !known.has(provider)) fresh.add(provider);
+		const family = familyOf(families, provider);
+		if (family !== sourceFamily && !known.has(family)) fresh.add(provider);
 	}
 	return [...fresh];
 }
@@ -108,7 +112,9 @@ type RuleEditor = {
 	save: (message: string) => void;
 };
 
-async function pickSource(ctx: ExtensionCommandContext, config: Config, current: string | undefined) {
+async function pickSource(
+	ctx: ExtensionCommandContext, config: Config, current: string | undefined, families?: Families,
+) {
 	const sources = new Map<string, string>();
 	if (current) {
 		const wildcard = `${splitModel(current)[0]}/*`;
@@ -121,17 +127,19 @@ async function pickSource(ctx: ExtensionCommandContext, config: Config, current:
 		sources.set(label, rule.source);
 		options.push(label);
 	}
-	const choice = await ctx.ui.select(`Model fallbacks\n${preview(config, current)}`, [...options, "Close"]);
+	const choice = await ctx.ui.select(`Model fallbacks\n${preview(config, current, families)}`, [...options, "Close"]);
 	if (choice === "Another source…") return pickModel(ctx);
 	return choice && sources.get(choice);
 }
 
-async function editRule(ctx: ExtensionCommandContext, rule: Rule, editor: RuleEditor, getPreview: () => string) {
+async function editRule(
+	ctx: ExtensionCommandContext, rule: Rule, editor: RuleEditor, getPreview: () => string, families?: Families,
+) {
 	const { ui } = ctx;
 	const { state } = editor;
 
 	async function saveDraft() {
-		const fresh = newProviders(rule, state.saved);
+		const fresh = newProviders(rule, state.saved, families);
 		if (fresh.length && !await editor.confirmSharing(`Save rule for ${rule.source}?`, fresh)) {
 			ui.notify("Changes not saved.", "warning");
 			return false;
@@ -164,8 +172,9 @@ async function editRule(ctx: ExtensionCommandContext, rule: Rule, editor: RuleEd
 		}
 		const [provider] = splitModel(target);
 		const [sourceProvider] = splitModel(rule.source);
-		const alreadySaved = state.saved?.targets.some(key => splitModel(key)[0] === provider);
-		if (provider !== sourceProvider && !alreadySaved
+		const family = familyOf(families, provider);
+		const alreadySaved = state.saved?.targets.some(key => familyOf(families, splitModel(key)[0]) === family);
+		if (family !== familyOf(families, sourceProvider) && !alreadySaved
 			&& !await editor.confirmSharing(`Add ${target} to the rule for ${rule.source}?`, [provider])) {
 			ui.notify(`Target not added: ${target}.`, "info");
 			return;
@@ -207,10 +216,11 @@ export async function configure(ctx: ExtensionCommandContext, file: string): Pro
 	const { ui, model } = ctx;
 	const config = readConfig(file);
 	const current = model && modelKey(model);
+	const families = providerFamilies(ctx.modelRegistry.getAll());
 	if (model && isVirtualModel(model)) {
 		ui.notify("The current model is virtual. Fallbacks only support physical models.", "warning");
 	}
-	const source = await pickSource(ctx, config, current);
+	const source = await pickSource(ctx, config, current, families);
 	if (!source) return;
 
 	// The editor edits a draft, kept apart from this saved snapshot. Selecting a
@@ -231,7 +241,7 @@ export async function configure(ctx: ExtensionCommandContext, file: string): Pro
 		},
 	};
 
-	const action = await editRule(ctx, rule, editor, () => preview(config, current));
+	const action = await editRule(ctx, rule, editor, () => preview(config, current, families), families);
 	if (!action) return;
 	if (!await ui.confirm(`Delete rule for ${source}?`, "This removes the saved rule.")) return;
 	config.rules = config.rules.filter(item => item !== rule);

@@ -1,6 +1,7 @@
 import type { Api, AssistantMessageEvent, Message, Model } from "@earendil-works/pi-ai";
 import type { AgentBeforeSettleEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { failureReason, incompatibility, isVirtualModel } from "./policy.ts";
+import { providerFamilies } from "./providers.ts";
 import { type Config, resolveChain, splitModel } from "./rules.ts";
 
 type Level = ReturnType<ExtensionAPI["getThinkingLevel"]>;
@@ -84,7 +85,8 @@ export function registerRuntime(pi: ExtensionAPI, load: () => Config): void {
 		if (!original || isVirtualModel(original)) return null;
 		try {
 			const expected = key(original);
-			const targets = resolveChain(load(), expected);
+			const families = providerFamilies(ctx.modelRegistry.getAll());
+			const targets = resolveChain(load(), expected, families);
 			return { original, targets, expected, next: 0, partial: false, deliveredUser };
 		} catch {
 			ctx.ui.notify("Fallback disabled: cannot read or validate models-fallback.json.", "warning");

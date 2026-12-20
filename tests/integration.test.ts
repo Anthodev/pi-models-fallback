@@ -84,6 +84,16 @@ test("Pi continues A → B → C and starts the next request on A", async () => 
 	assert.partialDeepStrictEqual(last, { model: "C", content: [{ text: "ok-C" }] });
 });
 
+test("a provider rule falls back to another account of the same provider", async () => {
+	const { calls, providers, last } = await run(fallback, [429, "ok"], {
+		rules: [{ source: "local/*", targets: ["local-work/B"], enabled: true }],
+		accounts: true,
+	});
+	assert.deepEqual(calls, ["A", "B"]);
+	assert.deepEqual(providers, ["local", "local-work"]);
+	assert.partialDeepStrictEqual(last, { provider: "local-work", model: "B", stopReason: "stop" });
+});
+
 test("Pi exhausts A's chain at B without following B's rule to C", async () => {
 	const { calls, last } = await run(fallback, [429, 503], {
 		rules: [...rules, { source: "local/B", targets: ["local/C"], enabled: true }],

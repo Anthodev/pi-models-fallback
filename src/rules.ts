@@ -1,3 +1,5 @@
+import { familyOf, type Families } from "./providers.ts";
+
 export type Rule = {
 	source: string;
 	targets: string[];
@@ -15,11 +17,13 @@ export function splitModel(key: string): [string, string] {
 	return [key.slice(0, slash), key.slice(slash + 1)];
 }
 
-export function resolveChain(config: Config, source: string): string[] {
+export function resolveChain(config: Config, source: string, families?: Families): string[] {
 	const [provider] = splitModel(source);
-	const wildcard = `${provider}/*`;
+	const family = familyOf(families, provider);
+	const wildcards = config.rules.filter(rule => rule.enabled && rule.source.endsWith("/*"));
 	const match = config.rules.find(rule => rule.enabled && rule.source === source)
-		?? config.rules.find(rule => rule.enabled && rule.source === wildcard);
+		?? wildcards.find(rule => splitModel(rule.source)[0] === provider)
+		?? wildcards.find(rule => familyOf(families, splitModel(rule.source)[0]) === family);
 
 	const targets = new Set(match?.targets);
 	targets.delete(source);

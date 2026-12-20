@@ -19,10 +19,14 @@ type Reply = string | undefined | boolean | { input: string };
 
 async function run(
 	file: string, replies: Reply[], available = registry, current: string | null = "alpha/m1", virtual: string[] = [],
+	bases: Record<string, string> = {},
 ) {
 	function model(key: string) {
 		const [provider, id] = splitModel(key);
-		return { provider, id, api: virtual.includes(key) ? "pi-virtual" : "openai-completions" };
+		return {
+			provider, id, api: virtual.includes(key) ? "pi-virtual" : "openai-completions",
+			baseUrl: bases[provider] ?? `https://${provider}.invalid/v1`,
+		};
 	}
 	const dialogs: { title: string; options: string[] }[] = [];
 	const confirmations: string[] = [];
@@ -84,6 +88,46 @@ test("selecting a cross-provider target saves it at once, after consent for that
 	const { dialogs } = await run(file, [undefined]);
 	assert.match(dialogs[0].title, /alpha\/m1 → beta\/org\/b2 → gamma\/g1/);
 	assert.ok(dialogs[0].options.includes("On · alpha/m1"));
+});
+
+test("a target on another account of the same provider needs no consent", async t => {
+	const file = configFile(t);
+	const available = ["alpha/m1", "alpha-work/m2", "beta/b1"];
+	const bases = { alpha: "https://alpha.invalid/v1", "alpha-work": "https://alpha.invalid/v1" };
+	const { confirmations, notices } = await run(file, [
+		exact, "Add target", "alpha-work", "alpha-work/m2", undefined,
+	], available, "alpha/m1", [], bases);
+	assert.deepEqual(confirmations, []);
+	assert.match(notices.join(" "), /saved/i);
+	assert.deepEqual(readConfig(file).rules, [
+		{ source: "alpha/m1", targets: ["alpha-work/m2"], enabled: true },
+	]);
+});
+
+test("consent asks once per provider family, not once per account", async t => {
+	const file = configFile(t);
+	const available = ["alpha/m1", "beta/b1", "beta-work/m2"];
+	const bases = { beta: "https://beta.invalid/v1", "beta-work": "https://beta.invalid/v1" };
+	const { confirmations } = await run(file, [
+		exact, "Add target", "beta", "beta/b1", true,
+		"Add target", "beta-work", "beta-work/m2", undefined,
+	], available, "alpha/m1", [], bases);
+	assert.equal(confirmations.length, 1);
+	assert.match(confirmations[0], /beta/);
+	assert.deepEqual(readConfig(file).rules, [
+		{ source: "alpha/m1", targets: ["beta/b1", "beta-work/m2"], enabled: true },
+	]);
+});
+
+test("a provider rule previews targets for a model on another account", async t => {
+	const file = configFile(t);
+	writeFileSync(file, JSON.stringify({
+		version: 1, rules: [{ source: "alpha/*", targets: ["beta/b1"], enabled: true }],
+	}));
+	const available = ["alpha/m1", "alpha-work/m2", "beta/b1"];
+	const bases = { alpha: "https://alpha.invalid/v1", "alpha-work": "https://alpha.invalid/v1" };
+	const { dialogs } = await run(file, [undefined], available, "alpha-work/m2", [], bases);
+	assert.match(dialogs[0].title, /alpha-work\/m2 → beta\/b1/);
 });
 
 test("declining or escaping cross-provider consent does not add the target", async t => {

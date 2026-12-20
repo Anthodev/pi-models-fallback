@@ -22,6 +22,7 @@ function harness(targets = ["local/b"], load?: () => Config) {
 		modelRegistry: {
 			find: (_provider: string, id: string) => id === "missing" ? undefined : model(id),
 			hasConfiguredAuth: ({ id }: { id: string }) => id !== "unauthenticated",
+			getAvailable: () => [],
 		},
 		signal: new AbortController().signal,
 		hasPendingMessages: () => false,

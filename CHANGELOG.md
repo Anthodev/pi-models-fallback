@@ -3,6 +3,12 @@
 All notable changes to this package. A release's notes are its section below, taken from the tagged
 commit by `scripts/release-notes.mjs`: write the section, then tag.
 
+## [Unreleased]
+
+### Features
+
+- feat(menu): add inline keyboard navigation to fallback settings
+
 ## [0.1.3] - 2026-12-19
 
 ### Documentation

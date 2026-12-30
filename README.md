@@ -95,33 +95,47 @@ restart Pi or run `/reload`.
 
 ## Usage
 
-Run `/fallback` in an interactive Pi session. The menu opens on
-`Model fallbacks` with a preview, `Current: <model> → <targets>` (or
-`no fallback`), and offers:
+Run `/fallback` in an interactive Pi session. The menu opens on a short
+vertical home screen, `Model fallbacks`, with a preview,
+`Current: <model> → <targets>` (or `no fallback`). Use `↑`/`↓` and
+`Enter`, or press a digit to jump straight to an entry:
 
-- `Current model · provider/model` — a rule for the model in use;
-- `Current provider · provider/*` — a rule for its whole provider;
-- `On · <source>` / `Off · <source>` — each saved rule, to edit it;
-- `Another source…` — pick a provider, then a model or
-  `All models · provider/*`;
-- `Close`.
+1. `Current model` — a rule for the model in use (its key is the value);
+2. `Current provider` — a rule for its whole provider (`provider/*`);
+3. `Another source…` — pick a provider, then a model or
+   `All models · provider/*`;
+4. `Saved rules` — every saved rule with its state and target count
+   (`On · 2 targets`, …), to edit one.
 
-The rule editor shows `<source> · On|Off` and the same preview. From there:
-`Add target` (models from Pi's registry, available to your account) saves
-the target as soon as you select it and tells you it is saved. Keep adding
-targets the same way, with no extra Save step. A target from another
-provider asks for consent before that save, naming the provider; declining
-or pressing Esc at that prompt leaves the target out. A target from the
+`Esc` goes back one level at a time — from a target's actions to the rule
+editor, from the editor to the home or saved-rules screen you came from,
+and from home it closes the menu — and the selection is kept when you
+return to a screen. On a narrow terminal the selected entry's value and
+description wrap below the list instead of being cut off, and the footer
+always shows only the keys that apply on the current screen. On a short
+terminal the preview is capped and truncated first, so at least four
+entries, the selection, and the Esc hint stay visible.
+
+The rule editor shows `<source> · On|Off · Saved|Unsaved draft|Not saved yet`
+and the same preview, capped on short terminals so the draft state stays
+visible while the preview may be truncated. From there: `Add target`
+(models from Pi's registry, available to your account) saves the target
+as soon as you select it and tells you it is saved. Keep adding targets
+the same way, with no extra Save step. A target from another provider
+asks for consent before that save, naming the provider; declining or
+pressing Esc at that prompt leaves the target out. A target from the
 source provider, or from a provider already saved in the rule, needs no
 prompt. `Save rule` appears only when changes are still in draft — a
 reorder, a toggle, or a removal — and `Enable rule` / `Disable rule` and
-each numbered target (offers `Move up`, `Move down`, `Remove target`,
-`Back`) make those draft changes. Selecting a new target while draft
-changes are pending asks you to save or discard them first, so adding a
-target never saves them by accident. `Delete rule` removes a saved rule
-after confirmation, and `Cancel` closes the editor. Once a target is
-saved, Esc or `Cancel` does not undo it: remove it and save, or delete the
-rule. Closing the editor discards only unsaved draft changes.
+each numbered target (Enter offers `Move up`, `Move down`,
+`Remove target`, `Back`) make those draft changes. Selecting a new
+target while draft changes are pending asks you to save or discard them
+first, so adding a target never saves them by accident. `Delete rule`
+removes a saved rule after confirmation, and `Back` (or Esc) returns to
+the previous screen. Once a target is saved, Esc or `Back` does not undo
+it: remove it and save, or delete the rule. Returning discards only
+unsaved draft changes — the menu re-reads `models-fallback.json` when it
+comes back, so a cancelled draft is never written later.
 
 ## Configuration
 

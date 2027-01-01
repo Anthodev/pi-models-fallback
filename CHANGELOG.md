@@ -3,15 +3,17 @@
 All notable changes to this package. A release's notes are its section below, taken from the tagged
 commit by `scripts/release-notes.mjs`: write the section, then tag.
 
-## [Unreleased]
+## [0.2.0] - 2027-01-01
 
 ### Features
 
-- feat(menu): add inline keyboard navigation to fallback settings
+- feat(menu): add inline keyboard navigation to fallback settings ([8d85c73](https://github.com/Anthodev/pi-models-fallback/commit/8d85c7323d7f47449e82c15354a978c835a09a3438eef6638f0dd987755c3661)).
 
 ### Performance
 
-- perf(fallback): cache menu layout and avoid repeated image scans
+- perf(fallback): cache menu layout and avoid repeated image scans ([ffcf90c](https://github.com/Anthodev/pi-models-fallback/commit/ffcf90ccf88a779e47dbb6ac900349a000a82e9f5ef993eee09ebbb068d8a307)).
+
+Full changelog: [v0.1.3...v0.2.0](https://github.com/Anthodev/pi-models-fallback/compare/v0.1.3...v0.2.0)
 
 ## [0.1.3] - 2026-12-19
 

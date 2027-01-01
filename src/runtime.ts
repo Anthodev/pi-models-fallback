@@ -1,6 +1,6 @@
-import type { Api, AssistantMessageEvent, Message, Model } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessageEvent, Model } from "@earendil-works/pi-ai";
 import type { AgentBeforeSettleEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { failureReason, incompatibility, isVirtualModel } from "./policy.ts";
+import { failureReason, hasImage, incompatibility, isVirtualModel } from "./policy.ts";
 import { type Config, resolveChain, splitModel } from "./rules.ts";
 
 type Level = ReturnType<ExtensionAPI["getThinkingLevel"]>;
@@ -57,13 +57,13 @@ function levelToRestore(state: Request, current: Level) {
 
 async function selectTarget(
 	select: (model: Model<Api>) => Promise<boolean>, ctx: ExtensionContext, target: string,
-	messages: readonly Message[], tokens: number | undefined,
+	imagePresent: () => boolean, tokens: number | undefined,
 ): Promise<string | undefined> {
 	try {
 		const model = ctx.modelRegistry.find(...splitModel(target));
 		if (!model || key(model) !== target) return "model not found";
 		if (!ctx.modelRegistry.hasConfiguredAuth(model)) return "authentication not configured";
-		const reason = incompatibility(model, messages, tokens);
+		const reason = incompatibility(model, imagePresent, tokens);
 		if (reason) return reason;
 		if (!await select(model)) return "authentication unavailable";
 	} catch {
@@ -176,11 +176,15 @@ export function registerRuntime(pi: ExtensionAPI, load: () => Config): void {
 		if (!failure || interrupted(ctx)) return;
 
 		const messages = event.context.llmMessages.slice(0, -1);
+		// Scanned at most once per settle, only if a target reaches the image
+		// check; this handler-local memo is never carried into the next settle.
+		let image: boolean | undefined;
+		const imagePresent = () => image ??= hasImage(messages);
 		const tokens = ctx.getContextUsage()?.tokens ?? undefined;
 		const restore = levelToRestore(state, pi.getThinkingLevel());
 		while (state.next < state.targets.length) {
 			const target = state.targets[state.next++];
-			const skip = await selectTarget(model => select(ctx, model), ctx, target, messages, tokens);
+			const skip = await selectTarget(model => select(ctx, model), ctx, target, imagePresent, tokens);
 			if (request !== state || !ctx.model) return;
 
 			// setModel can mutate the model before a persistence error. Even

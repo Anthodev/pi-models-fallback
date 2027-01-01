@@ -162,6 +162,64 @@ test("the Esc hint survives even at very narrow widths", () => {
 	assert.match(component.render(16).join("\n"), /Esc Close/);
 });
 
+test("repeated renders stay identical across width and selection round-trips", () => {
+	const { component } = screen(homeRows, {
+		digitShortcuts: true,
+		caption: "Current: alpha/m1 → beta/org/b2 → gamma/g1 → delta/d4",
+	});
+	const wide = component.render(80);
+	component.render(24);
+	component.render(16);
+	assert.deepEqual(component.render(80), wide);
+
+	component.handleInput("\x1b[B");
+	const providerText = component.render(80).join("\n");
+	assert.match(providerText, /No saved rule for this provider yet/);
+	assert.doesNotMatch(providerText, /alpha\/m1 → beta\/b1/);
+
+	component.handleInput("\x1b[A");
+	assert.deepEqual(component.render(80), wide);
+});
+
+test("renders stay correct after the bounded wrap caches evict old widths", () => {
+	const { component } = screen(homeRows, { digitShortcuts: true, caption: hugeChain });
+	const first = component.render(80);
+	for (const width of [24, 16, 40, 33, 19, 57]) {
+		const lines = component.render(width);
+		assert.ok(lines.every((line: string) => visibleWidth(line) <= width), `width ${width}`);
+	}
+	assert.deepEqual(component.render(80), first);
+});
+
+test("theme styling is applied fresh every render, never served from the caches", () => {
+	let mutedPrefix = "M:";
+	const styledTheme = {
+		fg(color: string, text: string) {
+			assert.equal(this, styledTheme, "Pi's Theme.fg requires its receiver");
+			return color === "muted" ? `${mutedPrefix}${text}` : text;
+		},
+	} as never;
+	const component = createMenuScreen(
+		{ title: "Model fallbacks", rows: homeRows, caption: "Current: alpha/m1", cancelLabel: "Close" },
+		tui, styledTheme, keys, () => {},
+	);
+	assert.match(component.render(80).join("\n"), /M:/);
+	mutedPrefix = "X:";
+	const second = component.render(80).join("\n");
+	assert.match(second, /X:/);
+	assert.doesNotMatch(second, /M:/);
+});
+
+test("invalidate() drops the caches so mutated rows render again", () => {
+	const rows = homeRows.map(row => ({ ...row }));
+	const { component } = screen(rows, { digitShortcuts: true });
+	assert.match(component.render(80).join("\n"), /alpha\/m1 → beta\/b1/);
+	rows[0]!.description = "Mutated description after invalidate";
+	assert.doesNotMatch(component.render(80).join("\n"), /Mutated description after invalidate/);
+	component.invalidate();
+	assert.match(component.render(80).join("\n"), /Mutated description after invalidate/);
+});
+
 test("a temporary blur from another dialog neither finishes nor discards the screen; refocus resumes input", async () => {
 	const { component, result } = screen(homeRows);
 	component.focused = false;

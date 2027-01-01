@@ -9,6 +9,10 @@ commit by `scripts/release-notes.mjs`: write the section, then tag.
 
 - feat(menu): add inline keyboard navigation to fallback settings
 
+### Performance
+
+- perf(fallback): cache menu layout and avoid repeated image scans
+
 ## [0.1.3] - 2026-12-19
 
 ### Documentation

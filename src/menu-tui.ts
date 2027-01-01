@@ -76,6 +76,25 @@ function keyLabel(manager: MenuKeybindings | undefined, action: keyof typeof ACT
 	}
 }
 
+// Bounded per-screen caches for the unstyled computations a render repeats:
+// the longest label width and the wrapped caption/detail lines. Styled
+// output is never cached — theme colours and keybinding labels are re-read
+// on every render, so a theme change needs no invalidation to take effect.
+// Pi still calls invalidate() (e.g. on theme change), which drops these
+// caches so mutated rows/captions are picked up again.
+const CAPTION_WRAP_CACHE_LIMIT = 4;
+const DETAIL_WRAP_CACHE_LIMIT = 8;
+
+function setBounded<K, V>(cache: Map<K, V>, key: K, value: V, limit: number): void {
+	cache.delete(key);
+	cache.set(key, value);
+	while (cache.size > limit) {
+		const oldest = cache.keys().next().value;
+		if (oldest === undefined) break;
+		cache.delete(oldest);
+	}
+}
+
 export class MenuScreen implements Component {
 	readonly capturesViewportInput = true;
 	readonly title: string;
@@ -93,6 +112,9 @@ export class MenuScreen implements Component {
 	#focused = true;
 	#offset = 0;
 	#visible = 1;
+	#maxLabel: number | undefined;
+	#captionWrap = new Map<number, readonly string[]>();
+	#detailWrap = new Map<string, readonly string[]>();
 
 	constructor(
 		spec: MenuScreenSpec,
@@ -136,7 +158,11 @@ export class MenuScreen implements Component {
 		this.#finish(undefined);
 	}
 
-	invalidate() {}
+	invalidate() {
+		this.#maxLabel = undefined;
+		this.#captionWrap.clear();
+		this.#detailWrap.clear();
+	}
 
 	#move(delta: number) {
 		if (!this.rows.length || delta === 0) return;
@@ -173,6 +199,48 @@ export class MenuScreen implements Component {
 			const row = this.rows[this.selectedIndex];
 			if (row && !row.disabled) this.#finish({ id: row.id, index: this.selectedIndex });
 		}
+	}
+
+	#labelText(row: MenuRow, index: number): string {
+		return this.digitShortcuts ? `${index + 1}. ${row.label}` : row.label;
+	}
+
+	#getMaxLabel(): number {
+		if (this.#maxLabel === undefined) {
+			this.#maxLabel = this.rows.length
+				? Math.max(...this.rows.map((row, index) => visibleWidth(this.#labelText(row, index))))
+				: 0;
+		}
+		return this.#maxLabel;
+	}
+
+	// Plain wrapped caption lines for this width; the muted() styling is
+	// applied fresh by the caller on every render.
+	#wrappedCaption(width: number): readonly string[] {
+		const cached = this.#captionWrap.get(width);
+		if (cached) return cached;
+		const lines = wrapTextWithAnsi(this.caption!, Math.max(1, width - 2));
+		setBounded(this.#captionWrap, width, lines, CAPTION_WRAP_CACHE_LIMIT);
+		return lines;
+	}
+
+	// Plain wrapped detail lines for the current selection at this width.
+	// Keyed by selection + width, so navigating or resizing refills it and
+	// returning to a visited selection reuses it.
+	#wrappedDetail(width: number): readonly string[] {
+		const selected = this.rows[this.selectedIndex];
+		if (!selected) return [];
+		const key = `${this.selectedIndex}@${width}`;
+		const cached = this.#detailWrap.get(key);
+		if (cached) return cached;
+		const valueShown = !selected.value
+			|| 2 + this.#getMaxLabel() + 2 + visibleWidth(selected.value) <= width;
+		const parts: string[] = [];
+		if (selected.value && !valueShown) parts.push(`${selected.label}: ${selected.value}`);
+		if (selected.description && selected.description !== selected.value) parts.push(selected.description);
+		const lines = parts.flatMap(part => wrapTextWithAnsi(part, Math.max(1, width - 2)));
+		setBounded(this.#detailWrap, key, lines, DETAIL_WRAP_CACHE_LIMIT);
+		return lines;
 	}
 
 	#helpLines(width: number, scrollable: boolean): string[] {
@@ -214,26 +282,15 @@ export class MenuScreen implements Component {
 		const header = height === 1 ? [] : !tight && showChrome ? [borderText, heading, borderText] : [heading];
 
 		const captionLines = this.caption && showChrome
-			? wrapTextWithAnsi(this.caption, Math.max(1, width - 2)).map(line => muted(` ${line}`))
+			? this.#wrappedCaption(width).map(line => muted(` ${line}`))
 			: [];
 
-		const labelText = (row: MenuRow, index: number) =>
-			this.digitShortcuts ? `${index + 1}. ${row.label}` : row.label;
-		const maxLabel = this.rows.length
-			? Math.max(...this.rows.map((row, index) => visibleWidth(labelText(row, index))))
-			: 0;
+		const labelText = (row: MenuRow, index: number) => this.#labelText(row, index);
+		const maxLabel = this.#getMaxLabel();
 		const valueShown = (row: MenuRow) =>
 			!row.value || 2 + maxLabel + 2 + visibleWidth(row.value) <= width;
 
-		const selected = this.rows[this.selectedIndex];
-		const detailParts: string[] = [];
-		if (selected) {
-			if (selected.value && !valueShown(selected)) detailParts.push(`${selected.label}: ${selected.value}`);
-			if (selected.description && selected.description !== selected.value) detailParts.push(selected.description);
-		}
-		const detailLines = detailParts.flatMap(part =>
-			wrapTextWithAnsi(part, Math.max(1, width - 2)).map(line => muted(` ${line}`)),
-		);
+		const detailLines = this.#wrappedDetail(width).map(line => muted(` ${line}`));
 
 		// Allocation priority on short terminals: footer (Esc) and at least
 		// 3-4 rows first, then a capped caption, then the selected row's

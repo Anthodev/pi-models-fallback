@@ -53,22 +53,26 @@ export function isVirtualModel(model: Model<Api>): boolean {
 	return model.api === "pi-virtual";
 }
 
+export function hasImage(messages: readonly Message[]): boolean {
+	for (const { role, content } of messages) {
+		if (role !== "user" && role !== "toolResult") continue;
+		if (Array.isArray(content) && content.some(part => part.type === "image")) return true;
+	}
+	return false;
+}
+
+// imagePresent is consulted only once the virtual-model and context-window
+// exclusions pass and only for models without image input, so callers can
+// pass a lazy probe instead of scanning the messages up front.
 export function incompatibility(
 	model: Model<Api>,
-	messages: readonly Message[],
+	imagePresent: () => boolean,
 	tokens: number | undefined,
 ): string | undefined {
 	if (isVirtualModel(model)) return "Virtual models not supported";
 	if (tokens !== undefined && tokens >= model.contextWindow) {
 		return "Context window too small";
 	}
-	if (!model.input.includes("image")) {
-		for (const { role, content } of messages) {
-			if (role !== "user" && role !== "toolResult") continue;
-			if (Array.isArray(content) && content.some(part => part.type === "image")) {
-				return "Image input not supported";
-			}
-		}
-	}
+	if (!model.input.includes("image") && imagePresent()) return "Image input not supported";
 	return undefined;
 }

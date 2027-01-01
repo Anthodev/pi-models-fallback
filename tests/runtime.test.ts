@@ -70,6 +70,33 @@ function harness(targets = ["local/b"], load?: () => Config) {
 	return { emit, ctx, pi, selected, notices, config, boundary, settle };
 }
 
+// hasImage reads content on every visit and stops at the first image, so
+// counting those reads counts message scans exactly, without timing.
+function countedFixture(withImage: boolean) {
+	const scans = { count: 0 };
+	const counted = (content: readonly unknown[]) => ({
+		role: "user",
+		get content() {
+			scans.count++;
+			return content;
+		},
+	});
+	const image = { type: "image", data: "private-data", mimeType: "image/png" };
+	const messages = [
+		counted([{ type: "text", text: "one" }]),
+		counted(withImage ? [{ type: "text", text: "two" }, image] : [{ type: "text", text: "two" }]),
+		counted([{ type: "text", text: "three" }]),
+	];
+	return { scans, messages };
+}
+
+function boundaryWith(h: ReturnType<typeof harness>, messages: ReturnType<typeof countedFixture>["messages"]) {
+	const event = h.boundary();
+	const failed = event.context.llmMessages.at(-1)!;
+	event.context.llmMessages = [...messages, { role: "user", content: "request" }, failed] as unknown as typeof event.context.llmMessages;
+	return event;
+}
+
 test("virtual sources cannot trigger a fallback", async () => {
 	const h = harness();
 	Object.assign(h.ctx.model, { api: "pi-virtual" });
@@ -123,6 +150,69 @@ test("skip unavailable, unauthenticated and incompatible targets without leaking
 	await h.emit("agent_start");
 	assert.equal(h.notices.length, 6);
 	assert.doesNotMatch(h.notices.join(" "), /private provider details/);
+});
+
+test("scans messages once per settle, lazily, and again on the next settle", async () => {
+	const h = harness(["local/missing", "local/b", "local/c"]);
+	const { scans, messages } = countedFixture(true);
+	await h.emit("agent_start");
+	assert.equal(await h.settle(boundaryWith(h, messages)), undefined);
+	// local/missing is rejected before the image check, local/b triggers the
+	// only scan (stopping at the image in the second message), local/c reuses it.
+	assert.equal(scans.count, 2);
+	assert.deepEqual(h.notices, [
+		"Fallback: skipping local/missing (model not found).",
+		"Fallback: skipping local/b (Image input not supported).",
+		"Fallback: skipping local/c (Image input not supported).",
+		"Fallback: all configured targets exhausted.",
+	]);
+	assert.deepEqual(h.selected, []);
+	await h.emit("agent_settled");
+	await h.emit("agent_start");
+	assert.equal(await h.settle(boundaryWith(h, messages)), undefined);
+	assert.equal(scans.count, 4);
+});
+
+test("never scans messages when every target is rejected before the image check", async () => {
+	const h = harness(["local/missing", "local/unauthenticated", "local/small"]);
+	const { scans, messages } = countedFixture(true);
+	await h.emit("agent_start");
+	assert.equal(await h.settle(boundaryWith(h, messages)), undefined);
+	assert.equal(scans.count, 0);
+	assert.deepEqual(h.notices, [
+		"Fallback: skipping local/missing (model not found).",
+		"Fallback: skipping local/unauthenticated (authentication not configured).",
+		"Fallback: skipping local/small (Context window too small).",
+		"Fallback: all configured targets exhausted.",
+	]);
+	assert.deepEqual(h.selected, []);
+});
+
+test("never scans messages when every target accepts images", async () => {
+	const h = harness(["local/denied", "local/b"]);
+	h.ctx.modelRegistry.find = (_provider: string, id: string) =>
+		({ provider: "local", id, input: ["text", "image"], contextWindow: 1000 });
+	const { scans, messages } = countedFixture(true);
+	await h.emit("agent_start");
+	assert.ok(await h.settle(boundaryWith(h, messages)));
+	assert.equal(scans.count, 0);
+	assert.deepEqual(h.selected, ["b"]);
+	assert.deepEqual(h.notices, ["Fallback: skipping local/denied (authentication unavailable)."]);
+});
+
+test("reuses a negative image scan across later text-only targets", async () => {
+	const h = harness(["local/b", "local/c", "local/d"]);
+	const originalSetModel = h.pi.setModel;
+	h.pi.setModel = async next => next.id === "b" || next.id === "c" ? false : originalSetModel(next);
+	const { scans, messages } = countedFixture(false);
+	await h.emit("agent_start");
+	assert.ok(await h.settle(boundaryWith(h, messages)));
+	assert.equal(scans.count, 3);
+	assert.deepEqual(h.selected, ["d"]);
+	assert.deepEqual(h.notices, [
+		"Fallback: skipping local/b (authentication unavailable).",
+		"Fallback: skipping local/c (authentication unavailable).",
+	]);
 });
 
 test("a model switch failing after mutation does not continue or leave the target active", async () => {

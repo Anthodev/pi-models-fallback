@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Api, ImageContent, Message, Model } from "@earendil-works/pi-ai";
-import { failureReason, incompatibility } from "../src/policy.ts";
+import { failureReason, hasImage, incompatibility } from "../src/policy.ts";
 
 test("recognizes provider limits and unavailability without echoing provider data", () => {
 	for (const error of [
@@ -125,8 +125,8 @@ const textOnly: Model<Api> = {
 
 test("a configured target cannot route to a different provider via a virtual model", () => {
 	const target = { ...textOnly, provider: "alpha", id: "route" };
-	assert.equal(incompatibility(target, [], 42), undefined);
-	assert.equal(incompatibility({ ...target, api: "pi-virtual" }, [], 42), "Virtual models not supported");
+	assert.equal(incompatibility(target, () => false, 42), undefined);
+	assert.equal(incompatibility({ ...target, api: "pi-virtual" }, () => false, 42), "Virtual models not supported");
 });
 
 test("an image anywhere in user or tool content requires image input", () => {
@@ -140,15 +140,31 @@ test("an image anywhere in user or tool content requires image input", () => {
 	];
 	const later: Message = { role: "user", timestamp: 2, content: "private text" };
 	for (const message of messages) {
-		assert.equal(incompatibility(textOnly, [message, later], undefined), "Image input not supported");
+		assert.equal(hasImage([message, later]), true);
+		assert.equal(incompatibility(textOnly, () => hasImage([message, later]), undefined), "Image input not supported");
 	}
-	assert.equal(incompatibility({ ...textOnly, input: ["text", "image"] }, messages, 42), undefined);
-	assert.equal(incompatibility(textOnly, [later], undefined), undefined);
+	assert.equal(incompatibility({ ...textOnly, input: ["text", "image"] }, () => true, 42), undefined);
+	assert.equal(hasImage(messages), true);
+	assert.equal(hasImage([later]), false);
+	assert.equal(incompatibility(textOnly, () => hasImage([later]), undefined), undefined);
 });
 
 test("only a known estimate that leaves no room for a reply blocks the target", () => {
-	assert.equal(incompatibility(textOnly, [], undefined), undefined);
-	assert.equal(incompatibility(textOnly, [], 999), undefined);
-	assert.equal(incompatibility(textOnly, [], 1000), "Context window too small");
-	assert.equal(incompatibility(textOnly, [], 1001), "Context window too small");
+	assert.equal(incompatibility(textOnly, () => false, undefined), undefined);
+	assert.equal(incompatibility(textOnly, () => false, 999), undefined);
+	assert.equal(incompatibility(textOnly, () => false, 1000), "Context window too small");
+	assert.equal(incompatibility(textOnly, () => false, 1001), "Context window too small");
+});
+
+test("the image probe is consulted only after the virtual and context exclusions", () => {
+	let probes = 0;
+	const probe = () => { probes++; return true; };
+	const virtual: Model<Api> = { ...textOnly, api: "pi-virtual" };
+	const imageModel: Model<Api> = { ...textOnly, input: ["text", "image"] };
+	assert.equal(incompatibility(virtual, probe, 42), "Virtual models not supported");
+	assert.equal(incompatibility(textOnly, probe, 1000), "Context window too small");
+	assert.equal(incompatibility(imageModel, probe, 42), undefined);
+	assert.equal(probes, 0);
+	assert.equal(incompatibility(textOnly, probe, 42), "Image input not supported");
+	assert.equal(probes, 1);
 });
